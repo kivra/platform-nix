@@ -1,0 +1,89 @@
+---
+name: Continuous Integration
+
+"on":
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  # yamllint disable-line rule:line-length
+  group: ${{ (github.ref != 'refs/heads/main') && format('{0}-{1}', github.ref, github.workflow) || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Continuous Integration
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # yamllint disable-line rule:line-length
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+
+      - run: nix develop --command task ci
+
+  release:
+    name: Release
+    needs: ci
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Tags, and enough history to diff against the previous main.
+          fetch-depth: 0
+
+      - name: Did the pin move?
+        id: pin
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # Only flake.nix and flake.lock decide a release: everything else here
+          # (README, Taskfile, lint config) changes nothing for consumers, and a
+          # tag they cannot distinguish from a real bump is worse than no tag.
+          if [[ -z "${BEFORE}" || "${BEFORE}" =~ ^0+$ ]] ||
+            ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            echo "no usable parent commit; treating as a change"
+            moved=true
+          elif git diff --name-only "${BEFORE}" "${AFTER}" -- flake.nix flake.lock | grep -q .; then
+            moved=true
+          else
+            moved=false
+          fi
+
+          echo "moved=${moved}" >>"${GITHUB_OUTPUT}"
+          echo "flake changed: ${moved}"
+
+      - name: Tag the release
+        if: steps.pin.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Calendar versioning: v<YEAR>.<MONTH>.<N>, N counting bumps within the month.
+          prefix="v$(date -u +%Y).$(date -u +%-m)"
+          latest="$(git tag -l "${prefix}.*" --sort=-v:refname | head -n1)"
+          if [[ -z "${latest}" ]]; then
+            next="${prefix}.0"
+          else
+            next="${prefix}.$(( ${latest##*.} + 1 ))"
+          fi
+
+          echo "previous this month: ${latest:-none}"
+          echo "next:                ${next}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${next}" -m "${next}"
+          git push origin "${next}"
