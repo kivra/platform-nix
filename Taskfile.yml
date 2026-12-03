@@ -1,0 +1,89 @@
+---
+version: 3
+silent: true
+vars:
+  YML_FILE:
+    sh: find . \( -path './.git' -o -path './.direnv' \) -prune -o -name '*.y*ml' -print
+  MD_FILE:
+    sh: find . \( -path './.git' -o -path './.direnv' \) -prune -o -name '*.md' -print
+
+tasks:
+  ci:
+    cmds:
+      - task: fmt
+      - task: lint
+
+  fmt:
+    cmds:
+      - nix fmt flake.nix
+      - for: {var: YML_FILE}
+        cmd: yamlfmt {{.ITEM}}
+
+  lint:
+    cmds:
+      - task: lint-nix
+      - task: lint-yml
+      - task: lint-md
+      - task: lint-interface
+      - task: lint-dirty
+
+  lint-nix:
+    internal: true
+    cmds:
+      - nix flake check --all-systems
+
+  lint-yml:
+    internal: true
+    cmds:
+      - for: {var: YML_FILE}
+        cmd: yamllint --strict {{.ITEM}}
+
+  lint-md:
+    internal: true
+    cmds:
+      - for: {var: MD_FILE}
+        cmd: markdownlint-cli2 --config .markdownlint.yml {{.ITEM}}
+
+  # Guards the names consumers depend on. Repositories write
+  # `nixpkgs.follows = "kivra-nix/nixpkgs"` and call `lib.eachDefaultSystem`, so
+  # renaming an input or a lib attribute breaks every one of them at once,
+  # silently, on their next lock refresh.
+  lint-interface:
+    internal: true
+    cmds:
+      - |
+        set -euo pipefail
+
+        expect() {
+          if [[ "$2" != "$3" ]]; then
+            echo "$1 changed -- breaking for every repository following this flake." >&2
+            echo "  expected: $2" >&2
+            echo "  actual:   $3" >&2
+            exit 1
+          fi
+        }
+
+        expect "input names" \
+          "nixpkgs nixpkgs-unstable" \
+          "$(nix flake metadata --json | jq -r '.locks.nodes.root.inputs | keys | join(" ")')"
+
+        expect "lib attributes" \
+          "defaultSystems eachDefaultSystem eachSystem printVersions" \
+          "$(nix eval --json .#lib --apply builtins.attrNames | jq -r 'join(" ")')"
+
+        expect "default systems" \
+          "x86_64-linux aarch64-linux aarch64-darwin" \
+          "$(nix eval --json .#lib.defaultSystems | jq -r 'join(" ")')"
+
+        nix eval --raw .#formatter.x86_64-linux.name >/dev/null
+
+  lint-dirty:
+    internal: true
+    desc: Fails when fmt changed something that was not committed.
+    cmds:
+      - |
+        if ! git diff --quiet; then
+          echo "formatting changed tracked files; run 'task fmt' and commit the result." >&2
+          git --no-pager diff --stat >&2
+          exit 1
+        fi
