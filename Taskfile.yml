@@ -30,7 +30,11 @@ tasks:
         git fetch --quiet origin main
         git switch --quiet --create "${branch}" origin/main
 
-        raw="$(nix flake update 2>&1)"
+        raw="$(nix flake update 2>&1)" || {
+          status=$?
+          printf '%s\n' "${raw}" >&2
+          exit "${status}"
+        }
         report="$(printf '%s\n' "${raw}" | grep -E '^(•|  →|    )' || true)"
         [[ -n "${report}" ]] || report="${raw}"
 
