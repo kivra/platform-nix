@@ -13,9 +13,6 @@ tasks:
       - task: fmt
       - task: lint
 
-  # Nothing else moves this lock. Renovate bumps pinned tags, and the `update-flake-lock` action
-  # the other repositories run only fills in entries a changed flake.nix left missing, so neither
-  # touches a channel that is already locked. Picking up nixpkgs patches starts here, by hand.
   update-flake:
     desc: Refresh flake.lock on a new branch and open a draft pull request for it.
     cmds:
@@ -33,10 +30,6 @@ tasks:
         git fetch --quiet origin main
         git switch --quiet --create "${branch}" origin/main
 
-        # 'nix flake update' names every input it moved, with the revision on each side. A lock
-        # diff is unreadable, so that report becomes the commit body, and the pull request body
-        # with it. Keep only the stanzas: the chatter around them is progress output, and names
-        # a path inside whoever's working copy ran this.
         raw="$(nix flake update 2>&1)"
         report="$(printf '%s\n' "${raw}" | grep -E '^(•|  →|    )' || true)"
         [[ -n "${report}" ]] || report="${raw}"
