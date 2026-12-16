@@ -64,6 +64,17 @@ stable catches up.
 `nix flake show` prints `lib: unknown` — it only descends into outputs it knows, and most of `lib`
 is functions. Use `nix eval .#lib --apply builtins.attrNames` to see it.
 
+## Picking up nixpkgs patches
+
+`flake.lock` freezes one revision of the channel, and nothing moves it on its own:
+
+```bash
+task update-flake
+```
+
+It branches off `main`, runs `nix flake update`, pushes, and opens a draft pull request. Merging
+it tags a release, which sends the new revision to the fleet.
+
 ## Releasing
 
 CI tags every merge to `main` that changes `flake.nix` or `flake.lock`, and only those: a tag that

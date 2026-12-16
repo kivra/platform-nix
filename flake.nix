@@ -58,6 +58,8 @@
         let
           pkgs = import nixpkgs { inherit system; };
           devPackages = [
+            pkgs.gh
+            pkgs.gitMinimal
             pkgs.go-task
             pkgs.jq
             pkgs.markdownlint-cli2

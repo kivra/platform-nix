@@ -13,6 +13,44 @@ tasks:
       - task: fmt
       - task: lint
 
+  update-flake:
+    desc: Refresh flake.lock on a new branch and open a draft pull request for it.
+    cmds:
+      - |
+        set -euo pipefail
+
+        if ! git diff --quiet || ! git diff --cached --quiet; then
+          echo "the working tree has uncommitted changes; commit or stash them first." >&2
+          exit 1
+        fi
+
+        branch="${USER:-$(id -un)}--flake-$(date -u +%Y%m%d-%H%M)"
+        title="fix: Move the pinned nixpkgs revisions forward"
+
+        git fetch --quiet origin main
+        git switch --quiet --create "${branch}" origin/main
+
+        raw="$(nix flake update 2>&1)" || {
+          status=$?
+          printf '%s\n' "${raw}" >&2
+          exit "${status}"
+        }
+        report="$(printf '%s\n' "${raw}" | grep -E '^(•|  →|    )' || true)"
+        [[ -n "${report}" ]] || report="${raw}"
+
+        if git diff --quiet -- flake.lock; then
+          echo "flake.lock already points at the newest revisions; nothing to do."
+          git switch --quiet -
+          git branch --quiet --delete "${branch}"
+          exit 0
+        fi
+
+        git add flake.lock
+        git commit --quiet --message "${title}" --message "${report}"
+        git push --quiet --set-upstream origin "${branch}"
+
+        gh pr create --draft --base main --fill
+
   fmt:
     cmds:
       - nix fmt flake.nix
